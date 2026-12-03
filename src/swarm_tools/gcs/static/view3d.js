@@ -263,8 +263,18 @@
     }
     if (newest !== lastSeq) {
       lastSeq = newest;
-      $("log").innerHTML = evs.slice(-6).reverse().map(([, t, kind, text]) =>
-        `<li class="${kind}"><span class="t">${t.toFixed(0)} s</span><span class="m">${text.replace(/[<&]/g, (c) => ({ "<": "&lt;", "&": "&amp;" })[c])}</span></li>`).join("");
+      $("log").replaceChildren(...evs.slice(-6).reverse().map(([, t, kind, text]) => {
+        const item = document.createElement("li");
+        item.className = kind;
+        const time = document.createElement("span");
+        time.className = "t";
+        time.textContent = t.toFixed(0) + " s";
+        const message = document.createElement("span");
+        message.className = "m";
+        message.textContent = text;
+        item.append(time, message);
+        return item;
+      }));
     }
   }
 

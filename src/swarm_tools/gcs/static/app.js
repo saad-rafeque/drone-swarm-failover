@@ -232,9 +232,11 @@
     for (const d of s.drones) {
       const tr = document.createElement("tr");
       tr.dataset.id = d.id;
-      tr.innerHTML = `<td><input type="checkbox" aria-label="Select drone ${d.id}"></td>
-        <td><span class="idcell"><span class="sw"></span>${d.id}</span></td><td class="role"></td>
+      tr.innerHTML = `<td><input type="checkbox"></td>
+        <td><span class="idcell"><span class="sw"></span></span></td><td class="role"></td>
         <td class="num alt"></td><td class="num spd"></td><td><span class="batt"><i><b></b></i><span></span></span></td><td class="doing"></td>`;
+      tr.querySelector(".idcell").append(String(d.id));
+      tr.querySelector("input").setAttribute("aria-label", "Select drone " + d.id);
       tr.querySelector("input").addEventListener("change", (ev) => {
         ev.target.checked ? selected.add(d.id) : selected.delete(d.id);
         tr.classList.toggle("sel", ev.target.checked);
@@ -269,8 +271,13 @@
     $("pause").textContent = s.running ? "Pause" : "Resume";
     document.querySelectorAll(".speeds button").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.speed) === s.speed)));
     $("r_phase").textContent = s.phase ? (PHASE[s.phase] || s.phase) : "No master";
-    $("r_master").innerHTML = s.masters.length > 1 ? `Split: ${s.masters.join(", ")}` :
-      s.master ? `Drone ${s.master} <small>term ${s.term}</small>` : "electing…";
+    const master = $("r_master");
+    if (s.masters.length > 1) master.textContent = "Split: " + s.masters.join(", ");
+    else if (s.master) {
+      const term = document.createElement("small");
+      term.textContent = "term " + s.term;
+      master.replaceChildren("Drone " + s.master + " ", term);
+    } else master.textContent = "electing…";
     $("r_alive").textContent = `${s.alive} / ${s.total}`;
     const rms = $("r_rms");
     rms.textContent = s.rms == null ? "—" : `${s.rms.toFixed(2)} m`;
@@ -292,9 +299,18 @@
     const top = evs.length ? evs[evs.length - 1][0] : -1;
     if (top === lastEventSeq) return;
     lastEventSeq = top;
-    $("events").innerHTML = evs.slice().reverse().map(([, t, kind, text]) =>
-      `<li class="${kind}"><span class="t">${fmtTime(t)}</span><span class="m"></span></li>`).join("");
-    [...$("events").querySelectorAll(".m")].forEach((el, k) => { el.textContent = evs[evs.length - 1 - k][3]; });
+    $("events").replaceChildren(...evs.slice().reverse().map(([, t, kind, text]) => {
+      const item = document.createElement("li");
+      item.className = kind;
+      const time = document.createElement("span");
+      time.className = "t";
+      time.textContent = fmtTime(t);
+      const message = document.createElement("span");
+      message.className = "m";
+      message.textContent = text;
+      item.append(time, message);
+      return item;
+    }));
   }
 
   function updateHistory(s) {
@@ -413,15 +429,17 @@
     es.onmessage = (ev) => {
       state = JSON.parse(ev.data);
       if (!faultsFilled) {
-        $("fault_type").innerHTML = Object.entries(state.faults).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
-        $("avoider").innerHTML = Object.entries(state.avoiders).map(([k, v]) => {
-          const off = k.startsWith("rl") && !state.policy_available;
-          return `<option value="${k}"${off ? " disabled" : ""}>${v}${off ? " (not trained yet)" : ""}</option>`;
-        }).join("");
+        for (const [id, choices] of [["fault_type", state.faults], ["avoider", state.avoiders],
+                                    ["altitude", state.altitudes], ["shape", state.shapes]]) {
+          $(id).replaceChildren(...Object.entries(choices).map(([key, value]) => {
+            const unavailable = id === "avoider" && key.startsWith("rl") && !state.policy_available;
+            const option = new Option(value + (unavailable ? " (not trained yet)" : ""), key);
+            option.disabled = unavailable;
+            return option;
+          }));
+        }
         $("avoider").value = state.params.avoider || "apf";
-        $("altitude").innerHTML = Object.entries(state.altitudes).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
         $("altitude").value = state.params.altitude || "auto";
-        $("shape").innerHTML = Object.entries(state.shapes).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
         $("shape").value = state.params.shape || "V";
         faultsFilled = true;
       }

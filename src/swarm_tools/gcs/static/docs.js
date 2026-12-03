@@ -20,19 +20,53 @@
     ["Scaling test", "/reports/SCALING.md"],
   ];
   const list = document.getElementById("doclist"), view = document.getElementById("docview");
-  async function show(url, title) {
-    if (url.endsWith(".pdf")) { window.open(url, "_blank"); return; }
-    try {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error();
-      const base = url.slice(0, url.lastIndexOf("/") + 1);
-      view.innerHTML = renderMarkdown(await r.text(), base);
-    } catch (e) { view.innerHTML = `<p class="hint">${title} is not written yet.</p>`; }
+  let request = 0;
+  async function show([title, url]) {
+    const id = ++request;
     list.querySelectorAll("a").forEach((a) => a.setAttribute("aria-current", String(a.dataset.url === url)));
     history.replaceState(null, "", "#" + encodeURIComponent(url));
+    try {
+      const response = await fetch(url, { mode: "same-origin", redirect: "error" });
+      if (!response.ok) throw new Error();
+      const page = renderMarkdown(await response.text(), url.slice(0, url.lastIndexOf("/") + 1));
+      if (id === request) view.replaceChildren(page);
+    } catch {
+      if (id === request) {
+        const message = document.createElement("p");
+        message.className = "hint";
+        message.textContent = title + " could not be loaded.";
+        view.replaceChildren(message);
+      }
+    }
   }
-  list.innerHTML = DOCS.map(([t, u]) => `<li><a href="#" data-url="${u}">${t}</a></li>`).join("");
-  list.querySelectorAll("a").forEach((a) => a.addEventListener("click", (ev) => { ev.preventDefault(); show(a.dataset.url, a.textContent); }));
-  const start = decodeURIComponent(location.hash.slice(1)) || "/docs/README.md";
-  show(start, "This document");
+
+  for (const entry of DOCS) {
+    const [title, url] = entry;
+    const link = document.createElement("a");
+    link.textContent = title;
+    link.dataset.url = url;
+    if (url.endsWith(".pdf")) {
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    } else {
+      link.href = "#" + encodeURIComponent(url);
+      link.addEventListener("click", (event) => { event.preventDefault(); show(entry); });
+    }
+    const item = document.createElement("li");
+    item.append(link);
+    list.append(item);
+  }
+  let initial;
+  try {
+    const path = decodeURIComponent(location.hash.slice(1));
+    initial = DOCS.find(([, url]) => url === path);
+  } catch { /* A malformed bookmark opens the README. */ }
+  if (initial && initial[1].endsWith(".pdf")) {
+    // Keep bookmarked PDFs accessible without opening an unsolicited window.
+    const link = list.querySelectorAll("a")[DOCS.indexOf(initial)].cloneNode(true);
+    view.replaceChildren(link);
+  } else {
+    show(initial || DOCS[1]);
+  }
 })();

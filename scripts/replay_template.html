@@ -297,23 +297,36 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
     });
   }
 
+  function label(tag, text, className = "") {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    node.className = className;
+    return node;
+  }
+
   function updatePanel(f, pts) {
     const ph = sc.phase[f], m = sc.master[f];
     $("phase").textContent = PHASES[ph] || "\u2014";
     const alive = sc.role[f].split("").filter((c) => c !== "X").length;
-    $("alive").innerHTML = `${alive}<small> / ${sc.ids.length}</small>`;
-    $("master").innerHTML = m ? `Drone ${m} <small>\u00b7 term ${sc.term[f]}</small>` : `none <small>\u00b7 electing, followers hover</small>`;
+    $("alive").replaceChildren(String(alive), label("small", " / " + sc.ids.length));
+    $("master").replaceChildren(m ? "Drone " + m + " " : "none ",
+      label("small", m ? "· term " + sc.term[f] : "· electing, followers hover"));
     const r = sc.rms[f];
-    $("rms").innerHTML = r >= 0 ? `${(r / 100).toFixed(2)} m<span class="chip ${r < 200 ? "ok" : "bad"}">${r < 200 ? "under 2 m" : "over 2 m"}</span>`
-                                : `\u2014<span class="chip idle">cruise only</span>`;
+    $("rms").replaceChildren(r >= 0 ? (r / 100).toFixed(2) + " m" : "—",
+      r >= 0 ? label("span", r < 200 ? "under 2 m" : "over 2 m", r < 200 ? "chip ok" : "chip bad")
+             : label("span", "cruise only", "chip idle"));
     const air = Object.entries(pts).filter(([, d]) => d.p[2] > 1.0);
     let best = Infinity, pair = null;
     for (let i = 0; i < air.length; i++) for (let j = i + 1; j < air.length; j++) {
       const a = air[i][1].p, b = air[j][1].p, dd = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
       if (dd < best) { best = dd; pair = [air[i][0], air[j][0]]; }
     }
-    $("sep").innerHTML = pair ? `${best.toFixed(1)} m <small>(${pair[0]}\u2013${pair[1]})</small><span class="chip ${best >= 5 ? "ok" : "bad"}">${best >= 5 ? "\u2265 5 m" : "under 5 m"}</span>`
-                              : `\u2014<span class="chip idle">on ground</span>`;
+    if (pair) {
+      $("sep").replaceChildren(best.toFixed(1) + " m ", label("small", "(" + pair.join("–") + ")"),
+        label("span", best >= 5 ? "≥ 5 m" : "under 5 m", best >= 5 ? "chip ok" : "chip bad"));
+    } else {
+      $("sep").replaceChildren("—", label("span", "on ground", "chip idle"));
+    }
     const north = m && pts[m] ? pts[m].p[1] : null;
     if (north != null) { const pct = Math.max(0, Math.min(100, (north / sc.goal[1]) * 100)); $("pin").style.left = pct + "%"; $("fill").style.width = pct + "%"; }
     $("clock").textContent = `${t.toFixed(1)} s / ${((sc.frames - 1) * sc.dt).toFixed(0)} s`;
@@ -327,11 +340,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
     $("subtitle").textContent = sc.subtitle;
     $("scrub").max = String(sc.frames - 1);
     ["tab0", "tab1"].forEach((id, j) => $(id).setAttribute("aria-selected", String(j === k)));
-    const ol = $("events"); ol.innerHTML = "";
+    const ol = $("events"); ol.replaceChildren();
     sc.events.slice().reverse().forEach(([et, kind, text]) => {
       const li = document.createElement("li"); li.className = kind; li.dataset.t = et;
-      li.innerHTML = `<span class="t">${et.toFixed(1)} s</span><span class="m"></span>`;
-      li.querySelector(".m").textContent = text; ol.appendChild(li);
+      li.append(label("span", et.toFixed(1) + " s", "t"), label("span", text, "m"));
+      ol.appendChild(li);
     });
     draw();
   }

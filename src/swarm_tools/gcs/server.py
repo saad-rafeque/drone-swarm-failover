@@ -31,6 +31,38 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".csv": "text/csv; charset=utf-8", ".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8",
          ".glb": "model/gltf-binary"}
 SHARED = {"/reports/": REPO / "reports", "/docs/": REPO / "docs"}   # read-only file areas
+STATIC_ASSETS = {
+    "/static/" + name: STATIC / name for name in (
+        "3d.html", "app.css", "app.js", "docs.html", "docs.js", "drone.glb",
+        "icon.svg", "index.html", "mapbox-logo.svg", "md.js", "results.html",
+        "results.js", "view3d.js",
+    )
+}
+# Markdown outside the two published directories is opt-in. Local notes in a
+# checkout must not become web content just because they share an extension.
+REPOSITORY_DOCS = {
+    "README.md", "CHANGELOG.md", "SECURITY.md", "config/README.md",
+    "cpp/avoid_policy/README.md", "data/README.md", "kaggle/README.md",
+    "launch/README.md", "models/README.md", "scripts/README.md", "src/README.md",
+    "tests/README.md",
+}
+
+
+def published_file(root: Path, parts: list[str], extensions) -> Path | None:
+    root = root.resolve()
+    try:
+        candidate = root.joinpath(*parts)
+        target = candidate.resolve()
+        if target != candidate:
+            return None
+        relative = target.relative_to(root)
+        if any(p.startswith(".") or ".local." in p.lower() for p in relative.parts):
+            return None
+        if target.suffix in extensions and target.is_file():
+            return target
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return None
 
 
 def shared_file(path: str) -> Path | None:
@@ -38,19 +70,19 @@ def shared_file(path: str) -> Path | None:
     A /docs/<path>.md URL that is not in docs/ is looked up from the repository root, so the README's links to
     CHANGELOG.md or scripts/README.md open in the Docs page too (Markdown only; never hidden folders
     or *.local.* files)."""
-    if path == "/docs/README.md":
-        return REPO / "README.md"
     for prefix, root in SHARED.items():
-        if path.startswith(prefix):
-            f = (root / path[len(prefix):]).resolve()
-            if f.is_file() and f.suffix in TYPES and root.resolve() in f.parents:
-                return f
-    if path.startswith("/docs/") and path.endswith(".md"):
-        repo = REPO.resolve()
-        f = (repo / path[len("/docs/"):]).resolve()
-        if f.is_file() and repo in f.parents and ".local." not in f.name and \
-                not any(part.startswith(".") for part in f.relative_to(repo).parts):
-            return f
+        if not path.startswith(prefix):
+            continue
+        parts = path[len(prefix):].split("/")
+        if any(not p or p.startswith(".") or ".local." in p.lower() or
+               any(c in p for c in "\\:\0") for p in parts):
+            return None
+        if path == "/docs/README.md":
+            return published_file(REPO, parts, {".md"})
+        candidate = published_file(root, parts, TYPES)
+        if candidate is None and prefix == "/docs/" and "/".join(parts) in REPOSITORY_DOCS:
+            candidate = published_file(REPO, parts, {".md"})
+        return candidate
     return None
 
 
@@ -73,11 +105,27 @@ def make_handler(backend):
         def log_message(self, *args) -> None:  # keep the terminal quiet
             pass
 
+        def _local_request(self) -> bool:
+            port = self.server.server_port
+            hosts = {f"localhost:{port}", f"127.0.0.1:{port}"}
+            if port == 80:
+                hosts.update(("localhost", "127.0.0.1"))
+            host = self.headers.get("Host", "").lower()
+            origin = self.headers.get("Origin")
+            if host in hosts and (origin is None or origin == "http://" + host):
+                return True
+            self.close_connection = True
+            self._send(403, b"local requests only", "text/plain")
+            return False
+
         def _send(self, code: int, body: bytes, ctype: str) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            if ctype.startswith("text/html") and self.path.startswith(("/reports/", "/docs/")):
+                self.send_header("Content-Security-Policy", "sandbox allow-scripts")
             self.end_headers()
             self.wfile.write(body)
 
@@ -85,12 +133,14 @@ def make_handler(backend):
             self._send(code, json.dumps(obj, separators=(",", ":")).encode(), "application/json")
 
         def do_GET(self) -> None:
+            if not self._local_request():
+                return
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
                 path = "/static/index.html"
             if path.startswith("/static/"):
-                f = (STATIC / path[len("/static/"):]).resolve()
-                if f.parent != STATIC or f.suffix not in TYPES or not f.exists():
+                f = STATIC_ASSETS.get(path)
+                if f is None or f.is_symlink() or not f.is_file():
                     self._send(404, b"not found", "text/plain")
                     return
                 self._send(200, f.read_bytes(), TYPES[f.suffix])
@@ -124,14 +174,28 @@ def make_handler(backend):
                 self._send(404, b"not found", "text/plain")
 
         def do_POST(self) -> None:
+            if not self._local_request():
+                return
             if self.path != "/api/cmd":
+                self.close_connection = True
                 self._send(404, b"not found", "text/plain")
+                return
+            if self.headers.get_content_type() != "application/json":
+                self.close_connection = True
+                self._send(415, b"expected application/json", "text/plain")
                 return
             try:
                 n = int(self.headers.get("Content-Length", "0"))
+                if not 0 < n <= 65536:
+                    self.close_connection = True
+                    self._send(413 if n > 65536 else 400, b"invalid command length", "text/plain")
+                    return
                 cmd = json.loads(self.rfile.read(n) or b"{}")
+                if not isinstance(cmd, dict):
+                    raise ValueError("expected an object")
                 self._json(backend.command(cmd))
             except (ValueError, TypeError, KeyError) as exc:
+                self.close_connection = True
                 self._json({"ok": False, "msg": f"bad command: {exc}"}, 400)
 
     return Handler

@@ -230,6 +230,8 @@ def main() -> None:
     else:
         s2 = scenario_puresim()
     data = json.dumps({"scenarios": [s1, s2]}, separators=(",", ":"))
+    # HTML parses the script element before the browser decodes its JSON.
+    data = data.replace("<", r"\u003c")
     html = template.read_text(encoding="utf-8").replace("/*__REPLAY_DATA__*/", data)
     out.write_text(html, encoding="utf-8")
     print(out, f"{len(html) / 1e6:.2f} MB", "frames", s1["frames"], s2["frames"])
